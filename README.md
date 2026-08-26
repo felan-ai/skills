@@ -36,6 +36,7 @@ The loaded `SKILL.md` body is the executable operating guide. It must be self-co
   - Single-purpose integrations keep all instructions in `SKILL.md`.
   - Integrations with local support tools bundle the matching CLI under `cli/`.
 - `skills/qa/**` — QA role workflows and QA capabilities, including test strategy, test planning, case generation, execution, triage, verification, filesystem test cases, and test automation.
+- `skills/sre/**` — vendor-neutral, read-only incident investigation and reliability workflows that compose with configured integration skills.
 - `skills/shared/**` — reusable non-integration capabilities such as browser automation.
 - `skills/onboarding/**`, `skills/communication/**`, and `skills/events/**` — workflow skills for onboarding, message handling, and system events.
 
@@ -49,5 +50,6 @@ Integration CLI packages are copied into the corresponding skill at `skills/inte
 
 - Author skills directly in this repository.
 - Keep integration skills grouped by system, not by workflow role.
+- Keep SRE workflows provider-neutral and use integration skills for provider-specific access and query syntax.
 - Keep reference files only when an integration has multiple distinct use cases.
 - Team chat delivery is handled outside this public skills package.

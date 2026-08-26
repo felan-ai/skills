@@ -12,6 +12,7 @@ Do not create generated source mirrors or temporary mapping artifacts. Keep each
 - `skills/dev/<capability>/` contains reusable software-development skills such as software design, code comments, and implementation guidance.
 - `skills/integrations/<system>/` contains external-system skills.
 - `skills/qa/<workflow>/` contains QA workflows and QA capabilities.
+- `skills/sre/<workflow>/` contains provider-neutral, read-only incident and reliability workflows.
 - `skills/shared/<capability>/` contains reusable capabilities that are not external integrations or QA workflows.
 - `skills/onboarding/`, `skills/communication/`, and `skills/events/` contain workflow skills that do not belong to the integration taxonomy.
 
@@ -24,9 +25,10 @@ Use `references/` only for integrations with multiple distinct use cases. Single
 3. Keep each `SKILL.md` body self-contained. Reference only files shipped with the skill.
 4. Integration skills describe the system, auth/security expectations, bundled CLI usage when available, and any reference files to load.
 5. QA skills describe the ordered workflow and how to use configured capabilities when available.
-6. Bundle matching CLI packages under `skills/integrations/<system>/cli/` when a local CLI package exists. Exclude `node_modules`, logs, and coverage output. Preserve `cli/dist/cli.js`.
-7. Team notification delivery belongs to the unified inbox/session layer and is not authored as a public skill.
-8. Run a local-path pi install before opening a change.
+6. SRE skills remain provider-neutral, read-only, and suggestion-only; configured integration skills own provider authentication and query syntax.
+7. Bundle matching CLI packages under `skills/integrations/<system>/cli/` when a local CLI package exists. Exclude `node_modules`, logs, and coverage output. Preserve `cli/dist/cli.js`.
+8. Team notification delivery belongs to the unified inbox/session layer and is not authored as a public skill.
+9. Run a local-path pi install before opening a change.
 
 ## Review checklist
 
