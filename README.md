@@ -1,26 +1,41 @@
 # SDLC Skills
 
-Public installable pi skill package for reusable QA, architecture, and development capabilities.
+Reusable QA, architecture, development, SRE, and integration skills for AI coding agents that support the Agent Skills format.
 
 ## Install
 
-Install from GitHub:
+Use the [`skills`](https://github.com/vercel-labs/skills) CLI to browse and install skills from this repository:
 
 ```bash
-pi install git:<repository-url>#main
+npx skills add felan-ai/skills --list
+npx skills add felan-ai/skills
+```
+
+Install a specific skill globally for the current user:
+
+```bash
+npx skills add felan-ai/skills --skill software-design --global
 ```
 
 Install from a local checkout while developing:
 
 ```bash
-pi install ./
+npx skills add ./
 ```
 
-The package manifest exposes `./skills` through `pi.skills`; this repository is intended for Git or local-path installation.
+Manage installed skills with the same CLI:
+
+```bash
+npx skills list --global
+npx skills update --global
+npx skills remove --global software-design
+```
+
+By default, the CLI prompts for the skills, supported agents, and installation scope. Use `--skill`, `--agent`, `--global`, and `--yes` for explicit or non-interactive installs.
 
 ## Progressive disclosure
 
-Pi sees only each skill's `name` and `description` until the skill is loaded. Every description states both:
+Skills are written for progressive disclosure. A compatible agent can use each skill's `name` and `description` to decide when to load its full instructions. Every description states both:
 
 - what capability the skill provides
 - when to use it, including likely user intent or trigger conditions
