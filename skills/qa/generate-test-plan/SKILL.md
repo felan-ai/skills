@@ -155,7 +155,7 @@ Define exploration matrix (user roles, feature states, input variations). Test s
 During exploration, actively look for API endpoints via:
 - Documentation files (docs/, openapi.yaml, swagger.json, api-reference.md)
 - Route definitions (Express routes, Next.js API routes in app/api/ or pages/api/)
-- **Network requests during live browsing (IMPORTANT when no API docs exist):** After navigating to each page during exploration, ask the browser automation capability capability to run `playwright-cli network` to list all captured HTTP requests. Filter for XHR/fetch API calls (ignore static assets). For example, loading /inventory may reveal GET /api/products — document every API endpoint you observe. This is often the ONLY way to discover backend APIs in SPAs.
+- **Network requests during live browsing (IMPORTANT when no API docs exist):** After navigating to each page during exploration, ask the managed browser capability to run `network requests` to list all captured HTTP requests. Filter for XHR/fetch API calls (ignore static assets). For example, loading /inventory may reveal GET /api/products — document every API endpoint you observe. This is often the ONLY way to discover backend APIs in SPAs.
 - Environment variables referencing API URLs
 
 If endpoints are discovered, document: base URL, endpoints with HTTP methods, authentication requirements (Bearer, API key, session), and whether public or internal. Include in exploration report under "API Endpoints." If none found, skip — not all projects have testable APIs.
