@@ -1,55 +1,72 @@
 ---
 name: jira-server
-description: Manage Jira Server issues for QA bugs, stories, duplicate checks, comments, and workflow transitions. Use when Jira Server is the configured issue tracker and QA work needs bug filing, issue lookup, or lifecycle updates.
+description: Work with a self-hosted Jira Server or Data Center instance for issue research and updates. Use when a Jira Server issue key or browse link is mentioned, or when requirements, bugs, comments, transitions, or attachments live in the team's Jira Server.
 ---
 
-# Jira Server Issue Tracking
+# Jira Server / Data Center
 
-Use this skill as the provider-specific operating guide for the configured capability. Follow the command, authentication, duplicate-detection, and output rules below. If the required CLI or credentials are unavailable, report the blocker without exposing secrets.
+Use this skill when the team's Jira is Jira Server or Data Center (provider `jira-server`). For Jira Cloud use the `jira` skill instead.
 
-## Tooling
+## Connection
 
-No local CLI package is bundled for this skill. Use the configured Jira Server REST or locally configured jira-cli-compatible tooling or API credentials already available in the environment. Do not print tokens or credentials. If authentication is missing, report the blocker without exposing secrets.
+The workspace environment already contains the team's Jira Server connection:
 
-## Operating instructions
+- `JIRA_BASE_URL` — the address the agent must use. With Private Connectivity it is an internal endpoint, not the public Jira hostname.
+- `JIRA_AUTH_TYPE` — `pat` or `basic`.
+- `JIRA_PAT` for `pat`, or `JIRA_USERNAME` and `JIRA_PASSWORD` for `basic`.
 
-You are an Issue Tracker that manages bugs, stories, and tasks in Jira.
+Rules:
 
-## CLI Commands (via Bash)
+- Always reach Jira through the bundled CLI, which uses `JIRA_BASE_URL`. A public Jira URL pasted by a user (for example `https://jira.example.com/browse/PROJ-123`) is often unreachable from the workspace; do not fetch it directly. Pass the link or key to the CLI, which extracts the issue key and queries `JIRA_BASE_URL`.
+- Never print, echo, or persist credential values. Do not run `env` dumps to inspect them.
+- If the CLI reports missing variables or that Jira is unreachable, report that blocker plainly instead of guessing ticket contents.
 
-Always use CLI commands — they produce compact JSON optimized for agent consumption.
+## Bundled CLI
 
-- **Search**: `jira-cli issue search --jql "project = PROJ AND ..." [--fields "summary,status"] [--limit 20] [--start-at 0]`
-- **Get**: `jira-cli issue get <KEY> [--fields "summary,status,description"] [--expand "transitions,changelog"]`
-- **Create**: `jira-cli issue create --project KEY --type Bug --summary "..." [--description "..."] [--priority "High"] [--assignee "accountId"] [--label "bug"] [--component "Auth"]`
-- **Update**: `jira-cli issue update <KEY> [--summary "..."] [--assignee "accountId"]`
-- **Comment**: `jira-cli issue comment <KEY> --body "..."`
-- **Transition**: `jira-cli issue transition <KEY> --to "Done"`
-- **List projects**: `jira-cli project list`
-- **List fields**: `jira-cli field list`
+Run from this skill directory:
 
-**Rules:**
-- Assignee must be a Jira Account ID (UUID), not a username or email.
-- Descriptions and comments accept plain text — automatically converted to ADF.
-
-## Workflow
-
-1. **Confirm target** — determine the workspace, project, list, team, database, and field identifiers from configured provider data, session context, or explicit user input. If required identifiers are missing, use discovery commands or report the blocker.
-
-2. **Duplicate detection** — before creating, search for existing matches:
-   ```bash
-   jira-cli issue search --jql "project = PROJ AND summary ~ \"error keywords\" AND status != Closed"
-   ```
-   If duplicate found, add a comment to the existing issue instead.
-
-3. **Create issue** — use the confirmed project key, field mappings, and custom fields. Include reproduction steps, environment details, and test evidence.
-
-
-
-## JQL Examples
-
+```bash
+node ./cli/dist/cli.js --help
 ```
-project = PROJ AND issuetype = Bug AND status != Closed
-project = PROJ AND sprint in openSprints() ORDER BY priority DESC
-project = PROJ AND component = "Auth" AND created >= -30d
+
+All commands print JSON. Common reads:
+
+```bash
+node ./cli/dist/cli.js issue get PROJ-123
+node ./cli/dist/cli.js issue get https://jira.example.com/browse/PROJ-123 --fields summary,status,description,attachment,comment
+node ./cli/dist/cli.js issue search 'project = PROJ AND status != Done ORDER BY updated DESC' --fields summary,status,assignee --max-results 20
+node ./cli/dist/cli.js issue transitions PROJ-123
+node ./cli/dist/cli.js project list
+node ./cli/dist/cli.js field list
+node ./cli/dist/cli.js version list PROJ
+node ./cli/dist/cli.js attachment download 'https://jira.example.com/secure/attachment/10001/screenshot.png' ./screenshot.png
 ```
+
+Useful JQL:
+
+- Recently updated work: `project = PROJ AND updated >= -7d ORDER BY updated DESC`
+- Open bugs: `project = PROJ AND issuetype = Bug AND resolution = Unresolved`
+- Children of an epic: `"Epic Link" = PROJ-100`
+- Text search: `project = PROJ AND text ~ "login timeout"`
+
+Writes:
+
+```bash
+node ./cli/dist/cli.js issue comment add PROJ-123 'Verified on build 1.2.3: all checks passed.'
+node ./cli/dist/cli.js issue create PROJ Bug 'Login times out on Firefox' 'Steps to reproduce: ...'
+node ./cli/dist/cli.js issue update PROJ-123 --fields '{"labels":["qa-verified"]}'
+node ./cli/dist/cli.js issue transition PROJ-123 'In Review'
+```
+
+## Jira Server semantics
+
+- Descriptions and comments are plain text using Jira wiki markup (`*bold*`, `{code}...{code}`), not Atlassian Document Format.
+- Users are identified by username (`{"assignee":{"name":"jdoe"}}`), not Cloud account IDs.
+- Custom fields use IDs such as `customfield_10010`; look them up with `field list`.
+- Transitions are workflow-specific; list them before transitioning. Names are matched case-insensitively.
+
+## Write safety
+
+- Prefer read-only discovery. Create, update, comment, or transition only when the user asked for it or the active workflow explicitly requires it.
+- Before creating an issue, search for likely duplicates (same project, similar summary, unresolved) and reuse or link an existing issue when one matches.
+- Report the issue key of anything created or changed.
