@@ -15,7 +15,7 @@ const ERROR_INCLUDES = new Set(['exception', 'stacktrace', 'code_variables', 'en
 type PostHogResource = 'dashboards' | 'insights' | 'alerts';
 
 export class PostHogClientError extends Error {
-  constructor(message: string, readonly statusCode?: number, readonly retryAfter?: number) {
+  constructor(message: string, readonly statusCode?: number, readonly retryAfter?: number, readonly providerError?: Record<string, string>) {
     super(message);
     this.name = 'PostHogClientError';
   }
@@ -142,10 +142,25 @@ async function request(path: string, body?: unknown): Promise<unknown> {
       const retryHeader = response.headers.get('retry-after');
       const parsedRetry = retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : undefined;
       const retryAfter = parsedRetry === undefined ? undefined : Math.min(parsedRetry, 300);
+      const providerError: Record<string, string> = {};
+      try {
+        const payload: unknown = JSON.parse(text);
+        if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+          for (const key of ['code', 'error_code', 'detail', 'error', 'errorType']) {
+            const value = (payload as Record<string, unknown>)[key];
+            if (typeof value === 'string') {
+              providerError[key] = value.replaceAll(token, '[redacted]')
+                .replace(/Bearer\s+\S+/giu, 'Bearer [redacted]')
+                .replace(/[\u0000-\u001f\u007f]/gu, ' ').slice(0, 512);
+            }
+          }
+        }
+      } catch {}
       throw new PostHogClientError(
         `PostHog request failed (HTTP ${response.status})${response.status === 429 && retryAfter !== undefined ? `; retry after at most ${retryAfter} seconds` : ''}`,
         response.status,
         retryAfter,
+        providerError,
       );
     }
     if (response.status === 204 || text === '') return null;
@@ -190,31 +205,24 @@ function boundRows(value: unknown, limit: number): unknown {
   return record;
 }
 
-export async function queryLogs(logql: string, startTime?: string, endTime?: string, limitValue?: string): Promise<unknown> {
-  const query = boundedText(logql, '--logql', 16 * 1024);
+export async function queryLogs(service: string, startTime?: string, endTime?: string, limitValue?: string, severity?: string, search?: string): Promise<unknown> {
+  const serviceName = boundedText(service, '--service');
+  const severityLevels = severity === undefined ? undefined : severity.split(',').map((level) => level.trim());
+  if (severityLevels?.some((level) => !['trace', 'debug', 'info', 'warn', 'error', 'fatal'].includes(level))) {
+    throw new Error('--severity must contain comma-separated trace, debug, info, warn, error, or fatal');
+  }
   const { start, end } = parseTimeRange(startTime, endTime);
   const limit = numeric(limitValue, '--limit', 100, MAX_LOG_ENTRIES);
-  const params = new URLSearchParams({ query, start, end, limit: String(limit) });
-  const value = await request(projectPath(`/logs/loki/api/v1/query_range?${params.toString()}`));
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const response = value as Record<string, unknown>;
-  const data = response.data && typeof response.data === 'object' && !Array.isArray(response.data)
-    ? response.data as Record<string, unknown> : null;
-  const streams = Array.isArray(data?.result) ? data.result : null;
-  if (!data || !streams) return value;
-  let remaining = limit;
-  let truncated = false;
-  const boundedStreams = streams.map((stream) => {
-    if (!stream || typeof stream !== 'object' || Array.isArray(stream)) return stream;
-    const record = stream as Record<string, unknown>;
-    if (!Array.isArray(record.values)) return stream;
-    const entries = record.values as unknown[];
-    const selected = entries.slice(0, remaining);
-    if (selected.length < entries.length) truncated = true;
-    remaining = Math.max(0, remaining - selected.length);
-    return { ...record, values: selected };
+  const value = await request(projectPath('/logs/query/'), {
+    query: {
+      serviceNames: [serviceName],
+      dateRange: { date_from: start, date_to: end },
+      limit,
+      ...(severityLevels ? { severityLevels: Array.from(new Set(severityLevels)) } : {}),
+      ...(search === undefined ? {} : { searchTerm: boundedText(search, '--search', 512) }),
+    },
   });
-  return { start, end, limit, truncated, result: { ...response, data: { ...data, result: boundedStreams } } };
+  return { start, end, limit, result: boundRows(value, limit) };
 }
 
 function errorDateRange(startTime?: string, endTime?: string): Record<string, string> | undefined {
@@ -327,5 +335,7 @@ export function sanitizeError(error: unknown, operation: string): Record<string,
     error: `PostHog ${safeOperation} failed`,
     ...(statusCode ? { statusCode } : {}),
     ...(statusCode === 429 && retryAfter !== undefined ? { retryAfterSeconds: retryAfter } : {}),
+    ...(error instanceof PostHogClientError && error.providerError && Object.keys(error.providerError).length > 0
+      ? { providerError: error.providerError } : {}),
   };
 }

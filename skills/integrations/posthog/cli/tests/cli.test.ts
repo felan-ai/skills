@@ -27,6 +27,20 @@ describe('command allowlist', () => {
     await expect(runCommand(['dashboards', 'list', '--__proto__', 'ignored'])).rejects.toThrow('Unknown option');
   });
 
+  it('routes structured log options and rejects obsolete LogQL', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => new Response('{"results":[]}'));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(runCommand(['logs', 'query', '--logql', '{service_name="api"}'])).rejects.toThrow('Unknown option');
+    await expect(runCommand(['logs', 'query'])).rejects.toThrow('--service');
+    expect(fetchMock).not.toHaveBeenCalled();
+    await runCommand(['logs', 'query', '--service', 'api', '--severity', 'error,fatal', '--search', 'checkout', '--limit', '20']);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).query).toMatchObject({
+      serviceNames: ['api'], severityLevels: ['error', 'fatal'], searchTerm: 'checkout', limit: 20,
+    });
+    expect(HELP).not.toContain('--logql');
+    expect(HELP).toContain('--service');
+  });
+
   it('supports opaque IDs beginning with dashes without allowing extra options', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response('{"id":"ok"}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);

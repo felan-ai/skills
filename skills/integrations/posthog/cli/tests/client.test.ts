@@ -91,22 +91,47 @@ describe('fixed query surfaces and bounds', () => {
     await expect(queryHogQL('SELECT event FROM events', '1')).resolves.toMatchObject({ result: { results: [{ event: 'checkout' }] } });
   });
 
-  it('bounds LogQL time range and entries and uses encoded fixed query parameters', async () => {
-    const fetchMock = vi.fn().mockImplementation(() => json({
-      data: { result: [{ stream: { service_name: 'api' }, values: [['1', 'a'], ['2', 'b'], ['3', 'c']] }] },
-    }));
+  it('posts scoped native log queries and bounds returned entries', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => json({ results: [{ body: 'a' }, { body: 'b' }, { body: 'c' }] }));
     vi.stubGlobal('fetch', fetchMock);
-    const result = await queryLogs('{service_name="api"} |= "error"', '2026-09-22T00:00:00Z', '2026-09-22T00:05:00Z', '2') as any;
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/^https:\/\/eu\.i\.posthog\.com\/api\/projects\/42\/logs\/loki\/api\/v1\/query_range\?/);
-    const params = new URL(String(fetchMock.mock.calls[0][0])).searchParams;
-    expect(params.get('limit')).toBe('2');
-    expect(params.get('start')).toBe('2026-09-22T00:00:00.000Z');
-    expect(params.get('query')).toBe('{service_name="api"} |= "error"');
-    expect(result.truncated).toBe(true);
-    expect(result.result.data.result[0].values).toEqual([['1', 'a'], ['2', 'b']]);
-    expect(() => parseTimeRange('now-8d', 'now')).toThrow('not exceed 7 days');
-    await expect(queryLogs('x', 'now-8d', 'now')).rejects.toThrow('not exceed 7 days');
-    await expect(queryLogs('x', undefined, undefined, '1001')).rejects.toThrow('--limit');
+    const result = await queryLogs('api', '2026-09-22T00:00:00Z', '2026-09-22T00:05:00Z', '2', 'error,fatal,error', 'checkout') as any;
+    expect(fetchMock.mock.calls[0][0]).toBe('https://eu.i.posthog.com/api/projects/42/logs/query/');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` } });
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ query: {
+      serviceNames: ['api'], severityLevels: ['error', 'fatal'], searchTerm: 'checkout', limit: 2,
+      dateRange: { date_from: '2026-09-22T00:00:00.000Z', date_to: '2026-09-22T00:05:00.000Z' },
+    } });
+    expect(result.result.results).toEqual([{ body: 'a' }, { body: 'b' }]);
+  });
+
+  it('rejects invalid log filters and bounds before requesting', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    for (const service of ['', '  ', 'bad\nservice', 'x'.repeat(513)]) {
+      await expect(queryLogs(service)).rejects.toThrow('--service');
+    }
+    for (const severity of ['', 'ERROR', 'error,', 'unknown']) {
+      await expect(queryLogs('api', undefined, undefined, undefined, severity)).rejects.toThrow('--severity');
+    }
+    await expect(queryLogs('api', 'now-8d', 'now')).rejects.toThrow('not exceed 7 days');
+    await expect(queryLogs('api', 'now', 'now-1h')).rejects.toThrow('after start');
+    await expect(queryLogs('api', 'invalid')).rejects.toThrow('timestamps');
+    await expect(queryLogs('api', undefined, undefined, '1001')).rejects.toThrow('--limit');
+    await expect(queryLogs('api', undefined, undefined, '0')).rejects.toThrow('--limit');
+    await expect(queryLogs('api', undefined, undefined, undefined, undefined, '')).rejects.toThrow('--search');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uses bounded defaults without adding optional log filters', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-22T00:15:00Z'));
+    const fetchMock = vi.fn().mockImplementation(() => json({ results: [] }));
+    vi.stubGlobal('fetch', fetchMock);
+    await queryLogs('api');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ query: {
+      serviceNames: ['api'], limit: 100,
+      dateRange: { date_from: '2026-09-22T00:00:00.000Z', date_to: '2026-09-22T00:15:00.000Z' },
+    } });
   });
 
   it('limits error sample count and permits only known context groups', async () => {
@@ -140,6 +165,23 @@ describe('safe errors, output and request boundaries', () => {
     await expect(listResource('dashboards', 10, 0)).rejects.toThrow('HTTP 429');
     await expect(listResource('dashboards', 10, 0)).rejects.not.toThrow(TOKEN);
     await expect(listResource('dashboards', 10, 0)).rejects.toMatchObject({ retryAfter: 300 });
+  });
+
+  it('retains only bounded sanitized provider error fields', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => json({
+      code: 'feature_flag_required', detail: `denied ${TOKEN} Bearer another-secret`,
+      error: 'x'.repeat(1000), headers: { Authorization: TOKEN }, credentials: TOKEN, arbitrary: 'private',
+    }, { status: 403 })));
+    try {
+      await queryLogs('api');
+      expect.fail('Expected denial');
+    } catch (error) {
+      const output = sanitizeError(error, 'logs') as any;
+      expect(output).toMatchObject({ error: 'PostHog logs failed', statusCode: 403,
+        providerError: { code: 'feature_flag_required', detail: 'denied [redacted] Bearer [redacted]' } });
+      expect(output.providerError.error).toHaveLength(512);
+      expect(JSON.stringify(output)).not.toMatch(/customer-posthog-test-token|another-secret|arbitrary|credentials|Authorization/);
+    }
   });
 
   it('rejects oversized responses and removes credential-shaped fields and exact token values', () => {

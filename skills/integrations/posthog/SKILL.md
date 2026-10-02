@@ -19,7 +19,8 @@ fixed read-only CLI.
   telemetry and are not customer credentials. Never use or reveal them.
 - Never print credentials, pass them on a command line, or put them in query
   text. If credentials are missing or an operation returns an authorization
-  error, stop and report that access needs attention.
+  error, stop and report that access needs attention. Include the status and
+  sanitized provider error code/detail when available; never print raw bodies.
 - Use only the bundled CLI. It exposes fixed PostHog endpoints and has no
   arbitrary HTTP, mutation, event-ingest, export, or credential-management
   command.
@@ -80,15 +81,19 @@ are opaque; use the exact ID returned by PostHog and do not assume UUID format.
    Confirm that it belongs to the project selected for this workspace. Use the
    alert's actual firing timestamp and evaluation window; query that interval
    with only a small nearby margin if needed, and record the exact UTC bounds.
-2. Translate the alert's filters and firing time into a narrow LogQL query.
+2. Translate the alert's filters and firing time into a scoped Logs query.
    Example:
 
    ```bash
-   node ./cli/dist/cli.js logs query --logql '{service_name="felan-web"} |= "checkout"' --start-time 2026-09-22T12:00:00Z --end-time 2026-09-22T12:15:00Z --limit 100
+   node ./cli/dist/cli.js logs query --service felan-web --severity error,fatal --search checkout --start-time 2026-09-22T12:00:00Z --end-time 2026-09-22T12:15:00Z --limit 20
    ```
 
-   The selector is illustrative only. Confirm the label and field names from
-   the alert or observed project schema before running it.
+   The filters are illustrative only. Use service names and severities from
+   the alert or observed project schema. Query one service at a time; `--service`
+   is required. Optional `--severity` accepts comma-separated `trace`, `debug`,
+   `info`, `warn`, `error`, and `fatal`; `--search` searches log bodies. Omit
+   optional filters when they are not grounded in evidence. The CLI uses the
+   native Logs API with OAuth, not the feature-gated Loki/LogQL API.
 3. Find an issue ID or fingerprint in the returned logs when possible. List
    issues within the same time range; use a search term only when grounded in
    the observed alert/logs. Verify the chosen issue matches the log evidence

@@ -17,7 +17,7 @@ export const HELP = `posthog-cli — bounded read-only customer PostHog CLI
 
 Usage:
   posthog-cli query --hogql <query> [--row-limit N]
-  posthog-cli logs query --logql <query> [--start-time <time>] [--end-time <time>] [--limit N]
+  posthog-cli logs query --service <name> [--severity <levels>] [--search <text>] [--start-time <time>] [--end-time <time>] [--limit N]
   posthog-cli logs alerts list [--limit N] [--offset N]
   posthog-cli logs alerts get --id <id>
   posthog-cli errors list [--start-time <time>] [--end-time <time>] [--status <status>] [--search <text>] [--limit N] [--offset N]
@@ -33,6 +33,7 @@ Environment:
 
 HogQL allows one SELECT or WITH statement; its wrapped result is limited to 100 rows.
 Logs cover at most seven days and 1,000 entries; REST lists return at most 100 items.
+Logs require one service; severity accepts comma-separated trace,debug,info,warn,error,fatal.
 Requests time out after eight seconds. Provider responses and CLI output are limited to 128 KiB.
 Only fixed read operations are available; there is no generic request, mutation, ingest, or export command.`;
 
@@ -77,8 +78,8 @@ export async function runCommand(args: string[]): Promise<unknown> {
     return queryHogQL(query, options['row-limit']);
   }
   if (positional[0] === 'logs' && positional[1] === 'query' && positional.length === 2) {
-    allow(options, ['logql', 'start-time', 'end-time', 'limit']);
-    return queryLogs(options.logql ?? '', options['start-time'], options['end-time'], options.limit);
+    allow(options, ['service', 'severity', 'search', 'start-time', 'end-time', 'limit']);
+    return queryLogs(options.service ?? '', options['start-time'], options['end-time'], options.limit, options.severity, options.search);
   }
   if (positional[0] === 'logs' && positional[1] === 'alerts' && positional.length === 3) {
     const operation = positional[2];

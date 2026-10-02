@@ -66,14 +66,16 @@ var MAX_ERROR_EVENTS = 20;
 var SENSITIVE_KEYS = /(?:token|secret|api.?key|authorization|credential|password|cookie|headers?)/iu;
 var ERROR_INCLUDES = /* @__PURE__ */ new Set(["exception", "stacktrace", "code_variables", "environment", "release", "navigation", "correlation", "diagnostics"]);
 var PostHogClientError = class extends Error {
-  constructor(message, statusCode, retryAfter) {
+  constructor(message, statusCode, retryAfter, providerError) {
     super(message);
     this.statusCode = statusCode;
     this.retryAfter = retryAfter;
+    this.providerError = providerError;
     this.name = "PostHogClientError";
   }
   statusCode;
   retryAfter;
+  providerError;
 };
 function credentials() {
   const token = process.env.CUSTOMER_POSTHOG_ACCESS_TOKEN;
@@ -190,10 +192,24 @@ async function request(path, body) {
       const retryHeader = response.headers.get("retry-after");
       const parsedRetry = retryHeader && /^\d+$/.test(retryHeader) ? Number(retryHeader) : void 0;
       const retryAfter = parsedRetry === void 0 ? void 0 : Math.min(parsedRetry, 300);
+      const providerError = {};
+      try {
+        const payload = JSON.parse(text);
+        if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+          for (const key of ["code", "error_code", "detail", "error", "errorType"]) {
+            const value = payload[key];
+            if (typeof value === "string") {
+              providerError[key] = value.replaceAll(token, "[redacted]").replace(/Bearer\s+\S+/giu, "Bearer [redacted]").replace(/[\u0000-\u001f\u007f]/gu, " ").slice(0, 512);
+            }
+          }
+        }
+      } catch {
+      }
       throw new PostHogClientError(
         `PostHog request failed (HTTP ${response.status})${response.status === 429 && retryAfter !== void 0 ? `; retry after at most ${retryAfter} seconds` : ""}`,
         response.status,
-        retryAfter
+        retryAfter,
+        providerError
       );
     }
     if (response.status === 204 || text === "") return null;
@@ -236,30 +252,24 @@ function boundRows(value, limit) {
   if (Array.isArray(record.columns)) record.columns = record.columns.map((column) => Array.isArray(column) ? column.slice(0, limit) : column);
   return record;
 }
-async function queryLogs(logql, startTime, endTime, limitValue) {
-  const query = boundedText(logql, "--logql", 16 * 1024);
+async function queryLogs(service, startTime, endTime, limitValue, severity, search) {
+  const serviceName = boundedText(service, "--service");
+  const severityLevels = severity === void 0 ? void 0 : severity.split(",").map((level) => level.trim());
+  if (severityLevels?.some((level) => !["trace", "debug", "info", "warn", "error", "fatal"].includes(level))) {
+    throw new Error("--severity must contain comma-separated trace, debug, info, warn, error, or fatal");
+  }
   const { start, end } = parseTimeRange(startTime, endTime);
   const limit = numeric(limitValue, "--limit", 100, MAX_LOG_ENTRIES);
-  const params = new URLSearchParams({ query, start, end, limit: String(limit) });
-  const value = await request(projectPath(`/logs/loki/api/v1/query_range?${params.toString()}`));
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const response = value;
-  const data = response.data && typeof response.data === "object" && !Array.isArray(response.data) ? response.data : null;
-  const streams = Array.isArray(data?.result) ? data.result : null;
-  if (!data || !streams) return value;
-  let remaining = limit;
-  let truncated = false;
-  const boundedStreams = streams.map((stream) => {
-    if (!stream || typeof stream !== "object" || Array.isArray(stream)) return stream;
-    const record = stream;
-    if (!Array.isArray(record.values)) return stream;
-    const entries = record.values;
-    const selected = entries.slice(0, remaining);
-    if (selected.length < entries.length) truncated = true;
-    remaining = Math.max(0, remaining - selected.length);
-    return { ...record, values: selected };
+  const value = await request(projectPath("/logs/query/"), {
+    query: {
+      serviceNames: [serviceName],
+      dateRange: { date_from: start, date_to: end },
+      limit,
+      ...severityLevels ? { severityLevels: Array.from(new Set(severityLevels)) } : {},
+      ...search === void 0 ? {} : { searchTerm: boundedText(search, "--search", 512) }
+    }
   });
-  return { start, end, limit, truncated, result: { ...response, data: { ...data, result: boundedStreams } } };
+  return { start, end, limit, result: boundRows(value, limit) };
 }
 function errorDateRange(startTime, endTime) {
   if (startTime === void 0 && endTime === void 0) return void 0;
@@ -352,7 +362,8 @@ function sanitizeError(error, operation) {
   return {
     error: `PostHog ${safeOperation} failed`,
     ...statusCode ? { statusCode } : {},
-    ...statusCode === 429 && retryAfter !== void 0 ? { retryAfterSeconds: retryAfter } : {}
+    ...statusCode === 429 && retryAfter !== void 0 ? { retryAfterSeconds: retryAfter } : {},
+    ...error instanceof PostHogClientError && error.providerError && Object.keys(error.providerError).length > 0 ? { providerError: error.providerError } : {}
   };
 }
 
@@ -361,7 +372,7 @@ var HELP = `posthog-cli \u2014 bounded read-only customer PostHog CLI
 
 Usage:
   posthog-cli query --hogql <query> [--row-limit N]
-  posthog-cli logs query --logql <query> [--start-time <time>] [--end-time <time>] [--limit N]
+  posthog-cli logs query --service <name> [--severity <levels>] [--search <text>] [--start-time <time>] [--end-time <time>] [--limit N]
   posthog-cli logs alerts list [--limit N] [--offset N]
   posthog-cli logs alerts get --id <id>
   posthog-cli errors list [--start-time <time>] [--end-time <time>] [--status <status>] [--search <text>] [--limit N] [--offset N]
@@ -377,6 +388,7 @@ Environment:
 
 HogQL allows one SELECT or WITH statement; its wrapped result is limited to 100 rows.
 Logs cover at most seven days and 1,000 entries; REST lists return at most 100 items.
+Logs require one service; severity accepts comma-separated trace,debug,info,warn,error,fatal.
 Requests time out after eight seconds. Provider responses and CLI output are limited to 128 KiB.
 Only fixed read operations are available; there is no generic request, mutation, ingest, or export command.`;
 function parseOptions(args) {
@@ -418,8 +430,8 @@ async function runCommand(args) {
     return queryHogQL(query, options["row-limit"]);
   }
   if (positional[0] === "logs" && positional[1] === "query" && positional.length === 2) {
-    allow(options, ["logql", "start-time", "end-time", "limit"]);
-    return queryLogs(options.logql ?? "", options["start-time"], options["end-time"], options.limit);
+    allow(options, ["service", "severity", "search", "start-time", "end-time", "limit"]);
+    return queryLogs(options.service ?? "", options["start-time"], options["end-time"], options.limit, options.severity, options.search);
   }
   if (positional[0] === "logs" && positional[1] === "alerts" && positional.length === 3) {
     const operation = positional[2];
