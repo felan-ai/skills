@@ -62,6 +62,25 @@ describe('issue commands', () => {
       );
     });
 
+    it('uses issues query when the text query is empty', async () => {
+      mockedQuery.mockResolvedValue({
+        issues: { nodes: [] },
+      });
+
+      await searchIssues({ query: '', state: 'In Review' });
+
+      expect(mockedQuery).toHaveBeenCalledWith(
+        expect.stringContaining('issues('),
+        expect.objectContaining({
+          filter: { state: { name: { eqIgnoreCase: 'In Review' } } },
+        })
+      );
+      expect(mockedQuery).not.toHaveBeenCalledWith(
+        expect.stringContaining('searchIssues('),
+        expect.anything()
+      );
+    });
+
     it('resolves team key to ID for filtering', async () => {
       // First call: resolve team
       mockedQuery.mockResolvedValueOnce({

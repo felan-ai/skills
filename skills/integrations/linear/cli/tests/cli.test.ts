@@ -204,6 +204,23 @@ describe('CLI', () => {
       }, expectFormatter());
     });
 
+    it('keeps an empty --query value instead of treating the flag as boolean', async () => {
+      mockedSearchIssues.mockResolvedValue();
+      await runCli([
+        'issue', 'search',
+        '--query', '',
+        '--team', 'BUG',
+        '--state', 'In Review',
+      ]);
+      expect(mockedSearchIssues).toHaveBeenCalledWith({
+        query: '',
+        team: 'BUG',
+        state: 'In Review',
+        labels: [],
+        limit: undefined,
+      }, expectFormatter());
+    });
+
     it('prints JSON through formatter when --json is used', async () => {
       const issues = [{ id: '1', identifier: 'ENG-1' }];
       mockedSearchIssues.mockImplementationOnce(async (_options, output) => {

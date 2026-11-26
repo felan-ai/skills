@@ -845,7 +845,7 @@ function parseArgs(args) {
       const key = arg.slice(2);
       const next = args[i + 1];
       let value;
-      if (next && !next.startsWith("--")) {
+      if (next !== void 0 && !next.startsWith("--")) {
         value = next;
         i++;
       } else {
@@ -886,7 +886,7 @@ Usage:
 
 Resources & Actions:
 
-  issue search    --query "text" [--team KEY] [--state "Name"] [--label "Name" ...] [--limit N]
+  issue search    [--query "text"] [--team KEY] [--state "Name"] [--label "Name" ...] [--limit N]
   issue get       <identifier>        (e.g., ENG-123 or UUID)
   issue create    --team KEY --title "..." [--description "..." | --description-file path]
                   [--priority 0..4] [--label "Name" ...] [--state "Name"] [--project "Name"]
@@ -912,6 +912,7 @@ Options:
   --help, -h        Show this help message
 
 Notes:
+  'issue search' without --query lists issues matching --team, --state and --label.
   --priority accepts Linear-native values 0..4.
   --label is repeatable (--label A --label B --label C). Duplicates are de-duped
   by resolved label id. On 'issue update', labelIds REPLACES the issue's labels.`;
